@@ -37,11 +37,16 @@
 * **`dev`** & `version tag` (如 `v1.12.0-rc.1`)
   开发版 (Pre-release)，包含最新功能，适合测试和尝鲜。
 
-### 编译时包含的功能 (Build Features):
+### 编译参数
 
-```
-with_gvisor, with_quic, with_dhcp, with_wireguard, with_utls, with_acme, with_clash_api, with_tailscale
-```
+构建时从所选 sing-box 版本的源码中读取官方 Docker 构建参数。稳定版和开发版各自使用对应版本的文件。
+
+* `release/DEFAULT_BUILD_TAGS_OTHERS` 决定编译时启用的功能。
+* `release/LDFLAGS` 提供上游的链接参数，构建时另行写入版本号并去除调试信息。
+
+运行 `docker run --rm superng6/singbox:latest version` 查看实际版本和编译标签。查看开发版时将 `latest` 换成 `dev`。
+
+手动构建历史版本时，如果上述任一文件缺失或为空，构建会停止。
 
 ---
 
@@ -67,7 +72,7 @@ with_gvisor, with_quic, with_dhcp, with_wireguard, with_utls, with_acme, with_cl
 
 ## Dockerfile 设计说明
 
-* 使用多阶段构建，第一阶段基于 `golang:1.25`（Debian12） 进行编译，支持多种cpu架构。
+* 使用多阶段构建，第一阶段基于 `golang:1.27` 交叉编译。
 * 运行阶段基于 `gcr.io/distroless/static-debian12:latest`，安全无 Shell。
 
 ---

@@ -1,36 +1,29 @@
-FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/golang:1.26 AS builder
+FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/golang:1.27 AS builder
 
-ARG DEBIAN_FRONTEND=noninteractive
-ARG TARGETARCH
-ARG TARGETVARIANT
 ARG VERSION
-
 WORKDIR /src
 
-RUN apt update -qq && apt install -y -qq --no-install-recommends git build-essential
+RUN git clone --depth 1 --branch "${VERSION}" https://github.com/SagerNet/sing-box.git .
 
-RUN git clone --depth 1 --branch ${VERSION} https://github.com/sagernet/sing-box.git .
-
+ARG TARGETARCH
+ARG TARGETVARIANT
 ENV CGO_ENABLED=0 \
     GOOS=linux \
     GOARCH=$TARGETARCH
 
-# 根据 TARGETVARIANT 自动判断并设置 GOAMD64
-# 1. 如果是 amd64 且 variant=v3 -> GOAMD64=v3
-# 2. 如果是 amd64 且 variant=v2 -> GOAMD64=v2
-# 3. 其他情况 (包括 v1 或 arm64) -> 不设置 GOAMD64，使用默认值
-RUN if [ "$TARGETARCH" = "amd64" ] && [ "$TARGETVARIANT" = "v3" ]; then \
-        export GOAMD64=v3; \
-    elif [ "$TARGETARCH" = "amd64" ] && [ "$TARGETVARIANT" = "v2" ]; then \
-        export GOAMD64=v2; \
-    fi && \
+RUN set -eu; \
+    case "${TARGETARCH}/${TARGETVARIANT:-}" in \
+        amd64/v2|amd64/v3) export GOAMD64="$TARGETVARIANT" ;; \
+        arm/v7) export GOARM=7 ;; \
+    esac; \
+    TAGS="$(cat release/DEFAULT_BUILD_TAGS_OTHERS)"; \
+    LDFLAGS_SHARED="$(cat release/LDFLAGS)"; \
+    : "${TAGS:?empty release/DEFAULT_BUILD_TAGS_OTHERS}" "${LDFLAGS_SHARED:?empty release/LDFLAGS}"; \
     go build -v -trimpath \
-    -tags "with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_acme,with_clash_api,with_tailscale,with_ccm,with_ocm,badlinkname,tfogo_checklinkname0" \
-    -ldflags "-X 'github.com/sagernet/sing-box/constant.Version=$VERSION' \
-              -X 'internal/godebug.defaultGODEBUG=multipathtcp=0' \
-              -s -w -buildid= -checklinkname=0" \
-    -o /src/sing-box \
-    ./cmd/sing-box
+        -tags "$TAGS" \
+        -ldflags "-X github.com/sagernet/sing-box/constant.Version=${VERSION#v} $LDFLAGS_SHARED -s -w -buildid=" \
+        -o /src/sing-box \
+        ./cmd/sing-box
 
 FROM gcr.io/distroless/static-debian12:latest
 
