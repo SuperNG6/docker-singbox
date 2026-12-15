@@ -158,7 +158,10 @@ docker run -d \
 
 ## 自动化构建
 
-所有镜像通过 GitHub Actions 自动构建，保证镜像纯净且及时更新。
+自动工作流每天 UTC 21:30 检查上游最新稳定版和预发布版。只有在所有平台构建成功、镜像清单推送到 Docker Hub 和 GHCR 并通过检查后，才会更新对应的 `ReleaseTag` 或 `PreReleaseTag`。
+
+两个版本独立记录。若其中一个发布失败，下次定时检查会重试该通道的上游最新版。也可以手动触发 **Auto Build Docker Image** 提前重试。
+
 构建状态查看：[GitHub Actions](https://github.com/SuperNG6/docker-singbox/actions)
 
 ---
