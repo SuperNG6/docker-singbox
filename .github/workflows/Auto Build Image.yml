@@ -28,7 +28,7 @@ jobs:
       pre_version: ${{ steps.check-version.outputs.pre_version }}
     steps:
       - name: Checkout a repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           # 建议获取完整的历史记录，有助于 git 操作，不过对于简单的 push 非必须
@@ -61,23 +61,23 @@ jobs:
           - linux/s390x
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: 准备平台名称 (用于 artifact)
         # 将 slash 替换为 dash，例如 linux/amd64/v3 -> linux-amd64-v3
         run: echo "PLATFORM_PAIR=${{ matrix.platform }}" | tr '/' '-' >> $GITHUB_ENV
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: 登录到 Docker Hub
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
           
       - name: 登录到 GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.repository_owner }}
@@ -85,7 +85,7 @@ jobs:
 
       - name: 构建并推送到双仓库 (按摘要)
         id: build
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           provenance: false # 使得生成的镜像 manifest 更纯净，避免产生 unknown/attestation 类型
           context: .
@@ -106,7 +106,7 @@ jobs:
           touch "/tmp/digests-stable/${digest#sha256:}"
 
       - name: 上传稳定版摘要为 artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: digests-stable-${{ env.PLATFORM_PAIR }}
           path: /tmp/digests-stable/*
@@ -133,22 +133,22 @@ jobs:
           - linux/s390x
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: 准备平台名称 (用于 artifact)
         run: echo "PLATFORM_PAIR=${{ matrix.platform }}" | tr '/' '-' >> $GITHUB_ENV
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: 登录到 Docker Hub
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
           
       - name: 登录到 GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.repository_owner }}
@@ -156,7 +156,7 @@ jobs:
 
       - name: 构建并推送到双仓库 (按摘要)
         id: build
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           provenance: false # 使得生成的镜像 manifest 更纯净，避免产生 unknown/attestation 类型
           context: .
@@ -177,7 +177,7 @@ jobs:
           touch "/tmp/digests-pre/${digest#sha256:}"
 
       - name: 上传预发布版摘要为 artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: digests-pre-${{ env.PLATFORM_PAIR }}
           path: /tmp/digests-pre/*
@@ -193,20 +193,20 @@ jobs:
       packages: write
     steps:
       - name: 登录到 Docker Hub
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
           
       - name: 登录到 GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.repository_owner }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: 下载所有稳定版摘要
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: digests-stable-*
           path: /tmp/digests
@@ -242,20 +242,20 @@ jobs:
       packages: write
     steps:
       - name: 登录到 Docker Hub
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
           
       - name: 登录到 GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.repository_owner }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: 下载所有预发布版摘要
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: digests-pre-*
           path: /tmp/digests
