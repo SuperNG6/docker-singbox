@@ -23,6 +23,11 @@ env:
   # GitHub Container Registry (ghcr.io) 镜像名称
   GHCR_IMAGE: ghcr.io/superng6/singbox
 
+# Serialize scheduled and manual publication of floating tags.
+concurrency:
+  group: singbox-image-publish
+  cancel-in-progress: false
+
 jobs:
   # Job 1: 准备阶段 - 直接读取本地文件中的版本号
   prepare:
@@ -33,16 +38,20 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      
+
       - name: 从文件设置版本号
         id: set-version
+        env:
+          INPUT_STABLE: ${{ inputs.stable_version }}
+          INPUT_PRE: ${{ inputs.pre_version }}
         run: |
-          INPUT_STABLE="${{ github.event.inputs.stable_version }}"
-          INPUT_PRE="${{ github.event.inputs.pre_version }}"
-          STABLE_VERSION="${INPUT_STABLE:-$(cat ReleaseTag | head -n1)}"
-          PRE_VERSION="${INPUT_PRE:-$(cat PreReleaseTag | head -n1)}"
-          echo "stable_version=${STABLE_VERSION}" >> $GITHUB_OUTPUT
-          echo "pre_version=${PRE_VERSION}" >> $GITHUB_OUTPUT
+          set -euo pipefail
+          stable=${INPUT_STABLE:-$(head -n1 ReleaseTag)}
+          pre=${INPUT_PRE:-$(head -n1 PreReleaseTag)}
+          for tag in "$stable" "$pre"; do
+            [[ ${#tag} -le 128 && "$tag" =~ ^v[0-9][a-zA-Z0-9._-]*$ ]] || { echo "Invalid version tag" >&2; exit 1; }
+          done
+          printf 'stable_version=%s\npre_version=%s\n' "$stable" "$pre" >> "$GITHUB_OUTPUT"
 
   # Job 2-1: 构建稳定版 (无条件)
   build-stable:
@@ -77,14 +86,14 @@ jobs:
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-          
+
       - name: 登录到 GitHub Container Registry
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.repository_owner }}
           password: ${{ secrets.GITHUB_TOKEN }}
-          
+
       - name: 构建并推送到双仓库 (按摘要)
         id: build
         uses: docker/build-push-action@v7
@@ -101,9 +110,12 @@ jobs:
           outputs: type=image,push-by-digest=true,name-canonical=true,push=true
 
       - name: 导出摘要 (digest)
+        env:
+          BUILD_DIGEST: ${{ steps.build.outputs.digest }}
         run: |
           mkdir -p /tmp/digests-stable
-          digest="${{ steps.build.outputs.digest }}"
+          digest="$BUILD_DIGEST"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "Invalid build digest" >&2; exit 1; }
           touch "/tmp/digests-stable/${digest#sha256:}"
 
       - name: 上传稳定版摘要为 artifact
@@ -112,7 +124,8 @@ jobs:
           name: digests-stable-${{ env.PLATFORM_PAIR }}
           path: /tmp/digests-stable/*
           retention-days: 1
-          
+          if-no-files-found: error
+
   # Job 2-2: 构建预发布版 (无条件)
   build-pre:
     runs-on: ubuntu-latest
@@ -146,7 +159,7 @@ jobs:
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-          
+
       - name: 登录到 GitHub Container Registry
         uses: docker/login-action@v4
         with:
@@ -170,9 +183,12 @@ jobs:
           outputs: type=image,push-by-digest=true,name-canonical=true,push=true
 
       - name: 导出摘要 (digest)
+        env:
+          BUILD_DIGEST: ${{ steps.build.outputs.digest }}
         run: |
           mkdir -p /tmp/digests-pre
-          digest="${{ steps.build.outputs.digest }}"
+          digest="$BUILD_DIGEST"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "Invalid build digest" >&2; exit 1; }
           touch "/tmp/digests-pre/${digest#sha256:}"
 
       - name: 上传预发布版摘要为 artifact
@@ -181,6 +197,7 @@ jobs:
           name: digests-pre-${{ env.PLATFORM_PAIR }}
           path: /tmp/digests-pre/*
           retention-days: 1
+          if-no-files-found: error
 
   # Job 3-1: 合并稳定版镜像
   merge-stable:
@@ -191,6 +208,8 @@ jobs:
       contents: read
       packages: write
     steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
       - name: 登录到双仓库
         uses: docker/login-action@v4
         with:
@@ -201,31 +220,21 @@ jobs:
           registry: ghcr.io
           username: ${{ github.repository_owner }}
           password: ${{ secrets.GITHUB_TOKEN }}
-          
+
       - name: 下载所有稳定版摘要
         uses: actions/download-artifact@v8
         with:
           pattern: digests-stable-*
           path: /tmp/digests
-          merge-multiple: true
-      
-      - name: 创建并推送稳定版 manifest list 到双仓库
-        working-directory: /tmp/digests
-        run: |
-          docker buildx imagetools create \
-            --tag ${{ env.DOCKER_IMAGE }}:latest \
-            --tag ${{ env.DOCKER_IMAGE }}:${{ needs.prepare.outputs.stable_version }} \
-            --tag ${{ env.GHCR_IMAGE }}:latest \
-            --tag ${{ env.GHCR_IMAGE }}:${{ needs.prepare.outputs.stable_version }} \
-            $(printf '${{ env.DOCKER_IMAGE }}@sha256:%s ' *)
-          
-      - name: 检查双仓库的最终镜像
-        if: always()
-        run: |
-          docker buildx imagetools inspect ${{ env.DOCKER_IMAGE }}:latest
-          docker buildx imagetools inspect ${{ env.GHCR_IMAGE }}:latest
+          merge-multiple: false
 
-  # Job 3-2: 合并预发布版镜像
+      - name: Validate and publish complete manifest
+        env:
+          DIGEST_DIR: /tmp/digests
+          CHANNEL: latest
+          VERSION: ${{ needs.prepare.outputs.stable_version }}
+        run: bash .github/scripts/publish_manifest.sh
+
   merge-pre:
     runs-on: ubuntu-latest
     needs: [prepare, build-pre]
@@ -234,6 +243,8 @@ jobs:
       contents: read
       packages: write
     steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
       - name: 登录到双仓库
         uses: docker/login-action@v4
         with:
@@ -250,21 +261,11 @@ jobs:
         with:
           pattern: digests-pre-*
           path: /tmp/digests
-          merge-multiple: true
+          merge-multiple: false
 
-      - name: 创建并推送预发布版 manifest list 到双仓库
-        working-directory: /tmp/digests
-        run: |
-          docker buildx imagetools create \
-            --tag ${{ env.DOCKER_IMAGE }}:dev \
-            --tag ${{ env.DOCKER_IMAGE }}:${{ needs.prepare.outputs.pre_version }} \
-            --tag ${{ env.GHCR_IMAGE }}:dev \
-            --tag ${{ env.GHCR_IMAGE }}:${{ needs.prepare.outputs.pre_version }} \
-            $(printf '${{ env.DOCKER_IMAGE }}@sha256:%s ' *)
-          
-      - name: 检查双仓库的最终镜像
-        if: always()
-        run: |
-          docker buildx imagetools inspect ${{ env.DOCKER_IMAGE }}:dev
-          docker buildx imagetools inspect ${{ env.GHCR_IMAGE }}:dev
-          
+      - name: Validate and publish complete manifest
+        env:
+          DIGEST_DIR: /tmp/digests
+          CHANNEL: dev
+          VERSION: ${{ needs.prepare.outputs.pre_version }}
+        run: bash .github/scripts/publish_manifest.sh

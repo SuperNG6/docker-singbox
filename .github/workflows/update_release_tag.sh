@@ -3,10 +3,6 @@
 # 保证脚本在出错时立即退出
 set -e
 
-# 设置本地 Git 用户信息
-git config --local user.email "action@github.com"
-git config --local user.name "GitHub Action"
-
 # 通过 GitHub API 获取版本号
 # 使用 /releases/latest 获取最新稳定版，避免分页问题（默认只返回30条，若有超过30个预发布版在稳定版之后则会漏掉稳定版）
 # 使用 per_page=100 获取预发布版，减少遗漏风险
@@ -52,67 +48,35 @@ fetch_json() {
 LATEST_RELEASE_JSON=$(fetch_json "https://api.github.com/repos/SagerNet/sing-box/releases/latest")
 ALL_RELEASES_JSON=$(fetch_json "https://api.github.com/repos/SagerNet/sing-box/releases?per_page=100")
 
-RELEASE_TAG=$(printf '%s' "${LATEST_RELEASE_JSON}" | jq -r '.tag_name // empty')
-PRERELEASE_TAG=$(printf '%s' "${ALL_RELEASES_JSON}" | jq -r 'if type == "array" then ([.[] | select(.prerelease == true)] | first | .tag_name // empty) else empty end')
+RELEASE_TAG=$(printf '%s' "${LATEST_RELEASE_JSON}" | jq -r 'select(type == "object" and .draft == false and .prerelease == false) | .tag_name // empty')
+PRERELEASE_TAG=$(printf '%s' "${ALL_RELEASES_JSON}" | jq -r 'if type == "array" then ([.[] | select(.prerelease == true and .draft == false)] | first | .tag_name // empty) else empty end')
 
-# 初始化输出变量
+# ReleaseTag/PreReleaseTag record successfully published versions only.
+# This prepare step does not write or push any files.
 SHOULD_BUILD_STABLE=false
 SHOULD_BUILD_PRE=false
-HAS_CHANGES=false
-COMMIT_MSG=""
+LocalReleaseTag=$(head -n1 ReleaseTag)
+LocalPrereleaseTag=$(head -n1 PreReleaseTag)
 
-# 确保文件存在
-touch ReleaseTag PreReleaseTag
-
-# 读取本地版本
-LocalReleaseTag=$(cat ReleaseTag | head -n1)
-LocalPrereleaseTag=$(cat PreReleaseTag | head -n1)
-
-echo "--- 版本信息 ---"
-echo "本地稳定版: ${LocalReleaseTag} | 远程: ${RELEASE_TAG}"
-echo "本地预发布: ${LocalPrereleaseTag} | 远程: ${PRERELEASE_TAG}"
-echo "----------------"
-
-# --- 检查稳定版 ---
-if [ -n "${RELEASE_TAG}" ] && [ "${LocalReleaseTag}" != "${RELEASE_TAG}" ]; then
-    echo "发现新稳定版: ${RELEASE_TAG}"
-    echo "${RELEASE_TAG}" > ReleaseTag
+validate_tag() {
+    [[ -z "$1" || "$1" =~ ^v[0-9][a-zA-Z0-9._-]*$ ]] || {
+        echo "Invalid sing-box version: $1" >&2
+        return 1
+    }
+}
+validate_tag "$RELEASE_TAG"
+validate_tag "$PRERELEASE_TAG"
+if [[ -n "$RELEASE_TAG" && "$LocalReleaseTag" != "$RELEASE_TAG" ]]; then
     SHOULD_BUILD_STABLE=true
-    HAS_CHANGES=true
-    COMMIT_MSG="${COMMIT_MSG}Update stable to ${RELEASE_TAG}. "
 fi
-
-# --- 检查预发布版 ---
-if [ -n "${PRERELEASE_TAG}" ] && [ "${LocalPrereleaseTag}" != "${PRERELEASE_TAG}" ]; then
-    echo "发现新预发布版: ${PRERELEASE_TAG}"
-    echo "${PRERELEASE_TAG}" > PreReleaseTag
+if [[ -n "$PRERELEASE_TAG" && "$LocalPrereleaseTag" != "$PRERELEASE_TAG" ]]; then
     SHOULD_BUILD_PRE=true
-    HAS_CHANGES=true
-    COMMIT_MSG="${COMMIT_MSG}Update pre-release to ${PRERELEASE_TAG}."
 fi
-
-# --- 统一提交与推送 ---
-if [ "$HAS_CHANGES" = true ]; then
-    echo "准备提交更改..."
-    git add ReleaseTag PreReleaseTag
-    git commit -m "${COMMIT_MSG}"
-    
-    # 拉取最新代码防止冲突，尝试重试 3 次
-    for i in {1..3}; do
-        if git pull --rebase && git push; then
-            echo "推送成功"
-            break
-        else
-            echo "推送失败，重试 ($i/3)..."
-            sleep 2
-        fi
-    done
-else
-    echo "没有检测到版本更新。"
-fi
+printf 'Stable: %s -> %s; build=%s\n' "$LocalReleaseTag" "$RELEASE_TAG" "$SHOULD_BUILD_STABLE"
+printf 'Pre-release: %s -> %s; build=%s\n' "$LocalPrereleaseTag" "$PRERELEASE_TAG" "$SHOULD_BUILD_PRE"
 
 # 设置 GitHub Output
-echo "stable_version=${RELEASE_TAG}" >> $GITHUB_OUTPUT
-echo "pre_version=${PRERELEASE_TAG}" >> $GITHUB_OUTPUT
-echo "should_build_stable=${SHOULD_BUILD_STABLE}" >> $GITHUB_OUTPUT
-echo "should_build_pre=${SHOULD_BUILD_PRE}" >> $GITHUB_OUTPUT
+echo "stable_version=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+echo "pre_version=${PRERELEASE_TAG}" >> "$GITHUB_OUTPUT"
+echo "should_build_stable=${SHOULD_BUILD_STABLE}" >> "$GITHUB_OUTPUT"
+echo "should_build_pre=${SHOULD_BUILD_PRE}" >> "$GITHUB_OUTPUT"
