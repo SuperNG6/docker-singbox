@@ -25,7 +25,7 @@ RUN set -eu; \
         -o /src/sing-box \
         ./cmd/sing-box
 
-FROM gcr.io/distroless/static-debian12:latest
+FROM gcr.io/distroless/static-debian13:latest
 
 COPY --from=builder --chown=0:0 --chmod=755 /src/sing-box /usr/bin/sing-box
 
